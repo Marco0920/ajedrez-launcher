@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -31,23 +34,17 @@ jobs:
           BT="$ANDROID_SDK_ROOT/build-tools/29.0.3"
           PLAT="$ANDROID_SDK_ROOT/platforms/android-29/android.jar"
 
-          # 1. Compile resources + manifest into an unsigned APK
           "$BT/aapt" package -f -M AndroidManifest.xml -S res -I "$PLAT" -F app.unsigned.apk
 
-          # 2. Compile Java against the Android platform
           mkdir -p obj
           javac -source 8 -target 8 -bootclasspath "$PLAT" -d obj $(find src -name '*.java')
 
-          # 3. Convert to DEX (min-api 9 -> old DEX format Dalvik 2.3 can read)
           "$BT/d8" --release --min-api 9 --lib "$PLAT" --output . $(find obj -name '*.class')
 
-          # 4. Add classes.dex into the APK
           "$BT/aapt" add app.unsigned.apk classes.dex
 
-          # 5. Align
           "$BT/zipalign" -f 4 app.unsigned.apk app.aligned.apk
 
-          # 6. Debug keystore + sign (v1 scheme so it installs on Android 2.3)
           keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
             -alias k -dname "CN=debug" -keyalg RSA -keysize 2048 -validity 10000
           "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android \
@@ -56,7 +53,18 @@ jobs:
 
           ls -la ajedrez-launcher.apk
 
-      - name: Upload APK
+      - name: Commit APK back into the repo
+        run: |
+          set -eux
+          mkdir -p dist
+          cp -f ajedrez-launcher.apk dist/ajedrez-launcher.apk
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add -f dist/ajedrez-launcher.apk
+          git commit -m "Built APK [skip ci]" || { echo "no changes"; exit 0; }
+          git push
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: ajedrez-launcher-apk
