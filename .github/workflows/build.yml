@@ -15,11 +15,15 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install build-tools and platform
-        run: yes | sdkmanager "platforms;android-29" "build-tools;29.0.3"
+      - name: Install build-tools 29 + platform 29
+        run: |
+          set -eux
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          SDKM="$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)"
+          echo "using sdkmanager: $SDKM"
+          yes | "$SDKM" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
+          "$SDKM" --sdk_root="$SDK" "platforms;android-29" "build-tools;29.0.3"
 
       - name: Build APK (command-line, minSdk 9)
         run: |
@@ -34,10 +38,10 @@ jobs:
           mkdir -p obj
           javac -source 8 -target 8 -bootclasspath "$PLAT" -d obj $(find src -name '*.java')
 
-          # 3. Convert to DEX
-          "$BT/d8" --release --lib "$PLAT" --output . $(find obj -name '*.class')
+          # 3. Convert to DEX (min-api 9 -> old DEX format Dalvik 2.3 can read)
+          "$BT/d8" --release --min-api 9 --lib "$PLAT" --output . $(find obj -name '*.class')
 
-          # 4. Add classes.dex into the APK (must run from the dir with classes.dex)
+          # 4. Add classes.dex into the APK
           "$BT/aapt" add app.unsigned.apk classes.dex
 
           # 5. Align
@@ -51,7 +55,6 @@ jobs:
             --out ajedrez-launcher.apk app.aligned.apk
 
           ls -la ajedrez-launcher.apk
-          "$BT/apksigner" verify --print-certs ajedrez-launcher.apk || true
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
